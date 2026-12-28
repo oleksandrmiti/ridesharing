@@ -444,15 +444,17 @@ const onSaveProfile = async () => {
           }}
         />
 
-        <PrivateLabelModal
-          visible={privateLabelOpen}
-          defaultValue=""
-          onCancel={() => {
-            setPrivateLabelOpen(false);
-            setPendingGeo(null);
-          }}
-          onConfirm={onConfirmPrivateLabel}
-        />
+        {privateLabelOpen ? (
+          <PrivateLabelModal
+            visible
+            defaultValue=""
+            onCancel={() => {
+              setPrivateLabelOpen(false);
+              setPendingGeo(null);
+            }}
+            onConfirm={onConfirmPrivateLabel}
+          />
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );

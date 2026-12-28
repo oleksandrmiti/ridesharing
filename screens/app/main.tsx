@@ -103,8 +103,6 @@ const Main = () => {
   );
 
   useEffect(() => {
-    setLoading(true);
-
     if (mode === 'RIDES') {
       const q = query(
         collection(db, 'rides'),
@@ -160,6 +158,12 @@ const Main = () => {
     return unsubscribe;
   }, [mode]);
 
+  const changeMode = (nextMode: FeedMode) => {
+    if (nextMode === mode) return;
+    setLoading(true);
+    setMode(nextMode);
+  };
+
   const onOpenSheet = () => {
     setSheetOpenKey((prev) => prev + 1);
     sheetRef.current?.snapToIndex(0);
@@ -208,7 +212,7 @@ const Main = () => {
 
         <View style={styles.segmentRow}>
           <Pressable
-            onPress={() => setMode('RIDES')}
+            onPress={() => changeMode('RIDES')}
             style={[
               styles.segmentButton,
               mode === 'RIDES' && styles.segmentButtonActive,
@@ -225,7 +229,7 @@ const Main = () => {
           </Pressable>
 
           <Pressable
-            onPress={() => setMode('LIFT_REQUESTS')}
+            onPress={() => changeMode('LIFT_REQUESTS')}
             style={[
               styles.segmentButton,
               mode === 'LIFT_REQUESTS' && styles.segmentButtonActive,
