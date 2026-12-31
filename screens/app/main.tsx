@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,22 +7,22 @@ import {
   StyleSheet,
   Alert,
   Pressable,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BottomSheet from '@gorhom/bottom-sheet';
-import { collection, onSnapshot, orderBy, query, where } from 'firebase/firestore';
-import ngeohash from 'ngeohash';
+import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
 
 import Fab from '../../components/Fab';
 import AppBottomSheet from '../../components/BottomSheetModal';
 import CreateTripSheet from '../../components/CreateTripSheet';
+import type { DriverRideDraft, LiftRequestDraft } from '../../components/CreateTripSheet';
 import RideCard from '../../components/RideCard';
 import LiftRequestCard from '../../components/LiftRequestCard';
 
-import type { GeoLite } from '../../store/firestore';
-import { db } from '../../utils/firebase';
-import { createRide, createLiftRequest } from '../../utils/firestoreWrites';
+import { auth, db } from '../../utils/firebase';
+import { createRide, createLiftRequest, dateKeyFromDate } from '../../utils/firestoreWrites';
 
 type FeedMode = 'RIDES' | 'LIFT_REQUESTS';
 
@@ -91,23 +91,42 @@ const Main = () => {
   const [rides, setRides] = useState<RideListItem[]>([]);
   const [liftRequests, setLiftRequests] = useState<LiftRequestListItem[]>([]);
   const [loading, setLoading] = useState(true);
-
-  const defaultDestination: GeoLite = useMemo(
-    () => ({
-      label: 'MTU Bishopstown',
-      lat: 51.885884,
-      lng: -8.533218,
-      geohash: ngeohash.encode(51.885884, -8.533218, 6),
-    }),
-    []
-  );
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
+  const [blocksLoading, setBlocksLoading] = useState(true);
+  const [blocksLoadFailed, setBlocksLoadFailed] = useState(false);
+  const [blocksRetryKey, setBlocksRetryKey] = useState(0);
+  const [searchText, setSearchText] = useState('');
 
   useEffect(() => {
+    const user = auth.currentUser;
+    if (!user) return;
+
+    return onSnapshot(
+      query(collection(db, 'userBlocks'), where('blockerId', '==', user.uid)),
+      (snapshot) => {
+        setBlockedUserIds(snapshot.docs.map((block) => block.data().blockedId as string));
+        setBlocksLoadFailed(false);
+        setBlocksLoading(false);
+      },
+      (error) => {
+        console.error('Failed to load blocked users:', error);
+        Alert.alert('Could not load blocked users', error.message);
+        setBlocksLoadFailed(true);
+        setBlocksLoading(false);
+      }
+    );
+  }, [blocksRetryKey]);
+
+  useEffect(() => {
+    const today = dateKeyFromDate(new Date());
+
     if (mode === 'RIDES') {
       const q = query(
         collection(db, 'rides'),
         where('status', '==', 'open'),
-        orderBy('createdAt', 'desc')
+        where('dateKey', '>=', today),
+        orderBy('dateKey', 'asc'),
+        limit(50)
       );
 
       const unsubscribe = onSnapshot(
@@ -134,7 +153,9 @@ const Main = () => {
     const q = query(
       collection(db, 'liftRequests'),
       where('status', '==', 'open'),
-      orderBy('createdAt', 'desc')
+      where('dateKey', '>=', today),
+      orderBy('dateKey', 'asc'),
+      limit(50)
     );
 
     const unsubscribe = onSnapshot(
@@ -173,7 +194,7 @@ const Main = () => {
     sheetRef.current?.close();
   };
 
-  const onCreateDriverRide = async (draft: any) => {
+  const onCreateDriverRide = async (draft: DriverRideDraft) => {
     await createRide({
       start: draft.start,
       destination: draft.destination,
@@ -187,7 +208,7 @@ const Main = () => {
     onCloseSheet();
   };
 
-  const onCreateLiftRequest = async (draft: any) => {
+  const onCreateLiftRequest = async (draft: LiftRequestDraft) => {
     await createLiftRequest({
       pickup: draft.pickup,
       destination: draft.destination,
@@ -201,10 +222,21 @@ const Main = () => {
     onCloseSheet();
   };
 
-  const data = mode === 'RIDES' ? rides : liftRequests;
+  const data: (RideListItem | LiftRequestListItem)[] = mode === 'RIDES' ? rides : liftRequests;
+  const normalizedSearch = searchText.trim().toLocaleLowerCase();
+  const visibleData = data.filter((item) => {
+    const userId = 'driverId' in item ? item.driverId : item.passengerId;
+    if (blockedUserIds.includes(userId)) return false;
+    if (!normalizedSearch) return true;
+
+    const startLabel = 'start' in item ? item.start?.label : item.pickup?.label;
+    return [startLabel, item.destination?.label, item.dateKey]
+      .filter((value): value is string => typeof value === 'string')
+      .some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
+  });
 
   return (
-    <SafeAreaView style={{ flex: 1 , paddingBottom: -33}}>
+    <SafeAreaView style={{ flex: 1 }}>
       <View style={styles.container}>
         <Text style={styles.title}>
           {mode === 'RIDES' ? 'Available rides' : 'Passengers looking for a ride'}
@@ -213,66 +245,81 @@ const Main = () => {
         <View style={styles.segmentRow}>
           <Pressable
             onPress={() => changeMode('RIDES')}
-            style={[
-              styles.segmentButton,
-              mode === 'RIDES' && styles.segmentButtonActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                mode === 'RIDES' && styles.segmentTextActive,
-              ]}
-            >
+            style={[styles.segmentButton, mode === 'RIDES' && styles.segmentButtonActive]}>
+            <Text style={[styles.segmentText, mode === 'RIDES' && styles.segmentTextActive]}>
               Rides
             </Text>
           </Pressable>
 
           <Pressable
             onPress={() => changeMode('LIFT_REQUESTS')}
-            style={[
-              styles.segmentButton,
-              mode === 'LIFT_REQUESTS' && styles.segmentButtonActive,
-            ]}
-          >
+            style={[styles.segmentButton, mode === 'LIFT_REQUESTS' && styles.segmentButtonActive]}>
             <Text
-              style={[
-                styles.segmentText,
-                mode === 'LIFT_REQUESTS' && styles.segmentTextActive,
-              ]}
-            >
+              style={[styles.segmentText, mode === 'LIFT_REQUESTS' && styles.segmentTextActive]}>
               Lift Requests
             </Text>
           </Pressable>
         </View>
 
-        {loading ? (
+        <TextInput
+          accessibilityLabel="Search upcoming trips by town, destination, or date"
+          autoCapitalize="words"
+          clearButtonMode="while-editing"
+          onChangeText={setSearchText}
+          placeholder="Search towns, destinations, or date"
+          returnKeyType="search"
+          value={searchText}
+          style={styles.searchInput}
+        />
+
+        {blocksLoadFailed ? (
+          <View style={styles.centered}>
+            <Text style={styles.emptyTitle}>Safety settings are unavailable</Text>
+            <Text style={styles.helperText}>Listings are hidden until your block list loads.</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setBlocksLoadFailed(false);
+                setBlocksLoading(true);
+                setBlocksRetryKey((current) => current + 1);
+              }}
+              style={styles.retryButton}>
+              <Text style={styles.retryText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : loading || blocksLoading ? (
           <View style={styles.centered}>
             <ActivityIndicator size="large" />
             <Text style={styles.helperText}>Loading...</Text>
           </View>
-        ) : data.length === 0 ? (
+        ) : visibleData.length === 0 ? (
           <View style={styles.centered}>
-            <Text style={styles.emptyTitle}>Nothing here yet</Text>
-            <Text style={styles.helperText}>Tap + to create the first one.</Text>
+            <Text style={styles.emptyTitle}>
+              {searchText.trim() ? 'No matching trips' : 'Nothing here yet'}
+            </Text>
+            <Text style={styles.helperText}>
+              {searchText.trim()
+                ? 'Try another town or clear your search.'
+                : 'Tap + to create the first one.'}
+            </Text>
           </View>
         ) : (
           <FlatList
-            data={data}
+            data={visibleData}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
             renderItem={({ item }) =>
-              mode === 'RIDES' ? (
+              'driverId' in item ? (
                 <RideCard
-                  ride={item as RideListItem}
+                  ride={item}
                   onPress={() => {
                     navigation.navigate('RideDetails', { rideId: item.id });
                   }}
                 />
               ) : (
                 <LiftRequestCard
-                  request={item as LiftRequestListItem}
+                  request={item}
                   onPress={() => {
                     navigation.navigate('LiftRequestDetails', { liftRequestId: item.id });
                   }}
@@ -288,7 +335,6 @@ const Main = () => {
       <AppBottomSheet ref={sheetRef}>
         <CreateTripSheet
           key={sheetOpenKey}
-          defaultDestination={defaultDestination}
           defaultPickup={null}
           onCreateDriverRide={onCreateDriverRide}
           onCreateLiftRequest={onCreateLiftRequest}
@@ -333,6 +379,26 @@ const styles = StyleSheet.create({
   },
   segmentTextActive: {
     color: '#6D5EF5',
+    fontWeight: '700',
+  },
+  searchInput: {
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 12,
+    backgroundColor: '#FFFFFF',
+  },
+  retryButton: {
+    marginTop: 6,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    backgroundColor: '#EEF2FF',
+  },
+  retryText: {
+    color: '#4F46E5',
     fontWeight: '700',
   },
   listContent: {

@@ -12,10 +12,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   collection,
+  limit,
   onSnapshot,
   orderBy,
   query,
   where,
+  type DocumentData,
+  type Query,
 } from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
 
@@ -27,11 +30,7 @@ function formatTime(ts: any) {
   if (!ts) return '--:--';
 
   const date =
-    typeof ts?.toDate === 'function'
-      ? ts.toDate()
-      : ts instanceof Date
-      ? ts
-      : new Date(ts);
+    typeof ts?.toDate === 'function' ? ts.toDate() : ts instanceof Date ? ts : new Date(ts);
 
   return date.toLocaleTimeString([], {
     hour: '2-digit',
@@ -55,10 +54,10 @@ export default function MyTripsScreen() {
   useEffect(() => {
     if (!uid) return;
 
-    const unsubscribers: Array<() => void> = [];
+    const unsubscribers: (() => void)[] = [];
 
     const subscribe = (
-      q: any,
+      q: Query<DocumentData, DocumentData>,
       setter: React.Dispatch<React.SetStateAction<any[]>>,
       label: string
     ) => {
@@ -82,7 +81,8 @@ export default function MyTripsScreen() {
       query(
         collection(db, 'rides'),
         where('driverId', '==', uid),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(50)
       ),
       setMyRides,
       'my rides'
@@ -92,7 +92,8 @@ export default function MyTripsScreen() {
       query(
         collection(db, 'rideRequests'),
         where('passengerId', '==', uid),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(50)
       ),
       setMyRideRequests,
       'my ride requests'
@@ -102,7 +103,8 @@ export default function MyTripsScreen() {
       query(
         collection(db, 'liftRequests'),
         where('passengerId', '==', uid),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(50)
       ),
       setMyLiftRequests,
       'my lift requests'
@@ -113,7 +115,8 @@ export default function MyTripsScreen() {
         collection(db, 'rideRequests'),
         where('driverId', '==', uid),
         where('status', '==', 'pending'),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(50)
       ),
       setIncomingRideRequests,
       'incoming ride requests'
@@ -124,7 +127,8 @@ export default function MyTripsScreen() {
         collection(db, 'liftOffers'),
         where('passengerId', '==', uid),
         where('status', '==', 'pending'),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(50)
       ),
       setIncomingLiftOffers,
       'incoming lift offers'
@@ -139,10 +143,10 @@ export default function MyTripsScreen() {
     active === 'MY_RIDES'
       ? myRides
       : active === 'MY_REQUESTS'
-      ? myRideRequests
-      : active === 'MY_LIFT_REQUESTS'
-      ? myLiftRequests
-      : invites;
+        ? myRideRequests
+        : active === 'MY_LIFT_REQUESTS'
+          ? myLiftRequests
+          : invites;
 
   const renderItem = ({ item }: { item: any }) => {
     if (active === 'MY_RIDES') {
@@ -224,14 +228,26 @@ export default function MyTripsScreen() {
         <Text style={styles.title}>My Trips</Text>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabs}>
-          <TabButton label="My Rides" active={active === 'MY_RIDES'} onPress={() => setActive('MY_RIDES')} />
-          <TabButton label="Requests Sent" active={active === 'MY_REQUESTS'} onPress={() => setActive('MY_REQUESTS')} />
+          <TabButton
+            label="My Rides"
+            active={active === 'MY_RIDES'}
+            onPress={() => setActive('MY_RIDES')}
+          />
+          <TabButton
+            label="Requests Sent"
+            active={active === 'MY_REQUESTS'}
+            onPress={() => setActive('MY_REQUESTS')}
+          />
           <TabButton
             label="Lift Requests"
             active={active === 'MY_LIFT_REQUESTS'}
             onPress={() => setActive('MY_LIFT_REQUESTS')}
           />
-          <TabButton label="Invites" active={active === 'INVITES'} onPress={() => setActive('INVITES')} />
+          <TabButton
+            label="Invites"
+            active={active === 'INVITES'}
+            onPress={() => setActive('INVITES')}
+          />
         </ScrollView>
 
         {loading ? (
@@ -305,7 +321,7 @@ function TripCard({
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, paddingBottom: -40, },
+  safe: { flex: 1, paddingBottom: -40 },
   container: {
     flex: 1,
     padding: 16,

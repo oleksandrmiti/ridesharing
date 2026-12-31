@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  ActivityIndicator,
-  StyleSheet,
-  Alert,
-  Pressable,
-} from 'react-native';
+import { View, Text, ActivityIndicator, StyleSheet, Alert, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { doc, getDoc, collection, onSnapshot, query, where, orderBy } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  collection,
+  onSnapshot,
+  query,
+  where,
+  orderBy,
+  limit,
+} from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
-import { createLiftOffer, cancelLiftRequest, acceptLiftOffer, rejectLiftOffer } from '../../utils/firestoreWrites';
+import {
+  createLiftOffer,
+  cancelLiftRequest,
+  acceptLiftOffer,
+  rejectLiftOffer,
+} from '../../utils/firestoreWrites';
 import { db, auth } from '../../utils/firebase';
+import SafetyActions from '../../components/SafetyActions';
+import AcceptedTripContact from '../../components/AcceptedTripContact';
 
 type Props = {
   route: {
@@ -51,11 +60,7 @@ function formatTime(ts: any) {
   if (!ts) return '--:--';
 
   const date =
-    typeof ts?.toDate === 'function'
-      ? ts.toDate()
-      : ts instanceof Date
-      ? ts
-      : new Date(ts);
+    typeof ts?.toDate === 'function' ? ts.toDate() : ts instanceof Date ? ts : new Date(ts);
 
   return date.toLocaleTimeString([], {
     hour: '2-digit',
@@ -102,18 +107,30 @@ export default function LiftRequestDetails({ route }: Props) {
   }, [liftRequestId, navigation]);
 
   useEffect(() => {
-  const q = query(
-    collection(db, 'liftOffers'),
-    where('liftRequestId', '==', liftRequestId),
-    orderBy('createdAt', 'desc')
-  );
+    const user = auth.currentUser;
+    if (!user) return;
 
-  const unsub = onSnapshot(q, (snapshot) => {
-    setOffers(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+    const q = query(
+      collection(db, 'liftOffers'),
+      where('liftRequestId', '==', liftRequestId),
+      where('passengerId', '==', user.uid),
+      orderBy('createdAt', 'desc'),
+      limit(50)
+    );
 
-  return unsub;
-}, [liftRequestId]);
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        setOffers(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      (error) => {
+        console.error('Failed to load lift offers:', error);
+        Alert.alert('Failed to load offers', error.message);
+      }
+    );
+
+    return unsub;
+  }, [liftRequestId]);
 
   const onSendOffer = async () => {
     if (!request) return;
@@ -137,28 +154,7 @@ export default function LiftRequestDetails({ route }: Props) {
     try {
       setCreatingRide(true);
 
-      const earliestDate =
-        typeof request.arrivalWindow?.earliestAt?.toDate === 'function'
-          ? request.arrivalWindow.earliestAt.toDate()
-          : new Date(request.arrivalWindow?.earliestAt);
-
-      const latestDate =
-        typeof request.arrivalWindow?.latestAt?.toDate === 'function'
-          ? request.arrivalWindow.latestAt.toDate()
-          : new Date(request.arrivalWindow?.latestAt);
-
-      await createLiftOffer({
-        liftRequestId: request.id,
-        passengerId: request.passengerId,
-        passengerName: request.passengerName,
-        start: request.pickup,
-        destination: request.destination,
-        earliestAt: earliestDate,
-        latestAt: latestDate,
-        date: earliestDate,
-        seatsOffered: request.seatsRequested,
-        message: '',
-      });
+      await createLiftOffer({ liftRequestId: request.id });
 
       Alert.alert('Offer sent', 'Your lift offer has been sent to the passenger.');
       navigation.goBack();
@@ -170,16 +166,16 @@ export default function LiftRequestDetails({ route }: Props) {
   };
 
   const onCancelLiftRequest = async () => {
-  if (!request) return;
+    if (!request) return;
 
-  try {
-    await cancelLiftRequest(request.id);
-    Alert.alert('Cancelled', 'Lift request cancelled.');
-    navigation.goBack();
-  } catch (e: any) {
-    Alert.alert('Failed to cancel', e?.message ?? 'Unknown error');
-  }
-};
+    try {
+      await cancelLiftRequest(request.id);
+      Alert.alert('Cancelled', 'Lift request cancelled.');
+      navigation.goBack();
+    } catch (e: any) {
+      Alert.alert('Failed to cancel', e?.message ?? 'Unknown error');
+    }
+  };
 
   const onAcceptOffer = async (offer: any) => {
     if (!request) return;
@@ -225,61 +221,65 @@ export default function LiftRequestDetails({ route }: Props) {
     <SafeAreaView style={styles.safe}>
       <View style={styles.container}>
         <Text style={styles.title}>Lift Request Details</Text>
-          {isOwner ? (
-            <>
-              <Text style={styles.sectionTitle}>Manage Lift Request</Text>
+        {isOwner ? (
+          <>
+            <Text style={styles.sectionTitle}>Manage Lift Request</Text>
 
-              {request.status === 'open' ? (
-                <Pressable onPress={onCancelLiftRequest} style={styles.deleteButton}>
-                  <Text style={styles.deleteText}>Cancel Lift Request</Text>
-                </Pressable>
-              ) : null}
+            {request.status === 'open' ? (
+              <Pressable onPress={onCancelLiftRequest} style={styles.deleteButton}>
+                <Text style={styles.deleteText}>Cancel Lift Request</Text>
+              </Pressable>
+            ) : null}
 
-              <Text style={styles.sectionTitle}>Offers Received</Text>
+            <Text style={styles.sectionTitle}>Offers Received</Text>
 
-              {offers.length === 0 ? (
-                <Text style={styles.helperText}>No offers yet.</Text>
-              ) : (
-                offers.map((offer) => (
-                  <View key={offer.id} style={styles.offerCard}>
-                    <Text style={styles.value}>
-                      Driver: {offer.driverName ?? 'Unknown driver'}
-                    </Text>
+            {offers.length === 0 ? (
+              <Text style={styles.helperText}>No offers yet.</Text>
+            ) : (
+              offers.map((offer) => (
+                <View key={offer.id} style={styles.offerCard}>
+                  <Text style={styles.value}>Driver: {offer.driverName ?? 'Unknown driver'}</Text>
 
-                    <Text style={styles.value}>Status: {offer.status}</Text>
-                    <Text style={styles.value}>Seats offered: {offer.seatsOffered}</Text>
+                  <Text style={styles.value}>Status: {offer.status}</Text>
+                  <Text style={styles.value}>Seats offered: {offer.seatsOffered}</Text>
+                  {offer.status === 'accepted' ? (
+                    <AcceptedTripContact relationshipId={offer.id} relationshipType="liftOffer" />
+                  ) : null}
 
-                    {offer.message ? <Text style={styles.value}>{offer.message}</Text> : null}
+                  {offer.message ? <Text style={styles.value}>{offer.message}</Text> : null}
+                  <SafetyActions reportedUserId={offer.driverId} />
 
-                    {offer.status === 'pending' && request.status === 'open' ? (
-                      <View style={styles.actionRow}>
-                        <Pressable onPress={() => onAcceptOffer(offer)} style={styles.acceptButton}>
-                          <Text style={styles.acceptText}>Accept</Text>
-                        </Pressable>
+                  {offer.status === 'pending' && request.status === 'open' ? (
+                    <View style={styles.actionRow}>
+                      <Pressable onPress={() => onAcceptOffer(offer)} style={styles.acceptButton}>
+                        <Text style={styles.acceptText}>Accept</Text>
+                      </Pressable>
 
-                        <Pressable onPress={() => onRejectOffer(offer)} style={styles.rejectButton}>
-                          <Text style={styles.rejectText}>Reject</Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                ))
-              )}
-            </>
-          ) : (
+                      <Pressable onPress={() => onRejectOffer(offer)} style={styles.rejectButton}>
+                        <Text style={styles.rejectText}>Reject</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
+              ))
+            )}
+          </>
+        ) : (
+          <>
             <Pressable
               onPress={onSendOffer}
               disabled={creatingRide || request.status !== 'open'}
               style={[
                 styles.primaryButton,
                 (creatingRide || request.status !== 'open') && { opacity: 0.6 },
-              ]}
-            >
+              ]}>
               <Text style={styles.primaryButtonText}>
                 {creatingRide ? 'Sending offer...' : 'Send Offer'}
               </Text>
             </Pressable>
-          )}
+            <SafetyActions reportedUserId={request.passengerId} />
+          </>
+        )}
 
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Passenger name</Text>

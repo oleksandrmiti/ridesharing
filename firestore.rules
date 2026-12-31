@@ -1,0 +1,151 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function activeCommuter() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.profileCompleted == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.ageAttested == true;
+    }
+
+    function rideParticipant(rideId) {
+      let requestPath = /databases/$(database)/documents/rideRequests/$(rideId + '_' + request.auth.uid);
+      return exists(requestPath) && get(requestPath).data.status == 'accepted';
+    }
+
+    function liftParticipant(liftRequestId) {
+      let offerPath = /databases/$(database)/documents/liftOffers/$(liftRequestId + '_' + request.auth.uid);
+      return exists(offerPath) && get(offerPath).data.status == 'accepted';
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.ageAttested == true
+        && request.resource.data.ageAttestedAt == request.time
+        && request.resource.data.profileCompleted == false
+        && request.resource.data.isActive == true
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'phone', 'displayName', 'profileCompleted',
+          'preferredLocations', 'ageAttested', 'ageAttestedAt',
+          'createdAt', 'updatedAt', 'isActive'
+        ]);
+
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.ageAttested == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'phone', 'displayName', 'profileCompleted', 'preferredLocations',
+          'defaultPreferredLocationId', 'ageAttested', 'ageAttestedAt',
+          'updatedAt', 'isActive', 'disabledAt'
+        ])
+        && request.resource.data.updatedAt == request.time
+        && (!('displayName' in request.resource.data)
+          || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 80))
+        && (!('phone' in request.resource.data)
+          || (request.resource.data.phone is string && request.resource.data.phone.size() <= 40))
+        && (!('isActive' in request.resource.data)
+          || request.resource.data.isActive == resource.data.isActive
+          || (resource.data.isActive == true && request.resource.data.isActive == false));
+
+      allow delete: if false;
+    }
+
+    match /rides/{rideId} {
+      allow get: if activeCommuter()
+        && (resource.data.status == 'open'
+          || resource.data.driverId == request.auth.uid
+          || rideParticipant(rideId));
+      allow list: if activeCommuter()
+        && (resource.data.status == 'open'
+          || resource.data.driverId == request.auth.uid);
+
+      allow create, update, delete: if false;
+    }
+
+    match /rideRequests/{requestId} {
+      allow get, list: if activeCommuter()
+        && (resource.data.passengerId == request.auth.uid
+          || resource.data.driverId == request.auth.uid);
+
+      allow create, update, delete: if false;
+    }
+
+    match /liftRequests/{liftRequestId} {
+      allow get: if activeCommuter()
+        && (resource.data.status == 'open'
+          || resource.data.passengerId == request.auth.uid
+          || liftParticipant(liftRequestId));
+      allow list: if activeCommuter()
+        && (resource.data.status == 'open'
+          || resource.data.passengerId == request.auth.uid);
+
+      allow create, update, delete: if false;
+    }
+
+    match /liftOffers/{offerId} {
+      allow get, list: if activeCommuter()
+        && (resource.data.passengerId == request.auth.uid
+          || resource.data.driverId == request.auth.uid);
+
+      allow create, update, delete: if false;
+    }
+
+    match /reports/{reportId} {
+      allow get, list: if activeCommuter()
+        && (resource.data.reporterId == request.auth.uid
+          || request.auth.token.moderator == true);
+
+      allow create: if activeCommuter()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.reportedId is string
+        && request.resource.data.reportedId != request.auth.uid
+        && request.resource.data.category in [
+          'safety', 'harassment', 'spam', 'inaccurate_listing', 'other'
+        ]
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 1000
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly([
+          'reporterId', 'reportedId', 'rideId', 'category',
+          'details', 'status', 'createdAt'
+        ]);
+
+      allow update, delete: if request.auth != null
+        && request.auth.token.moderator == true;
+    }
+
+    match /userBlocks/{blockId} {
+      allow get, list: if activeCommuter()
+        && resource.data.blockerId == request.auth.uid;
+
+      allow create: if activeCommuter()
+        && blockId == request.auth.uid + '_' + request.resource.data.blockedId
+        && request.resource.data.blockerId == request.auth.uid
+        && request.resource.data.blockedId is string
+        && request.resource.data.blockedId != request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['blockerId', 'blockedId', 'createdAt']);
+
+      allow delete: if activeCommuter()
+        && resource.data.blockerId == request.auth.uid;
+      allow update: if false;
+    }
+  }
+}

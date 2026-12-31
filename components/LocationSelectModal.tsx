@@ -1,13 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Modal,
-  View,
-  Text,
-  Pressable,
-  StyleSheet,
-  Alert,
-  ActivityIndicator,
-} from 'react-native';
+import { Modal, View, Text, Pressable, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import * as Location from 'expo-location';
 import { auth, db } from '../utils/firebase';
 import { doc, getDoc } from 'firebase/firestore';
@@ -17,6 +9,7 @@ import type { GeoLite } from '../store/firestore';
 
 type PreferredLocation = {
   id?: string;
+  label?: string;
   privateLabel?: string;
   publicLabel?: string;
   geohash: string;
@@ -31,15 +24,9 @@ type Props = {
   onOpenMap: () => void;
 };
 
-const round = (v: number, decimals: number) =>
-  Math.round(v * 10 ** decimals) / 10 ** decimals;
+const round = (v: number, decimals: number) => Math.round(v * 10 ** decimals) / 10 ** decimals;
 
-export default function LocationSelectModal({
-  visible,
-  onClose,
-  onSelect,
-  onOpenMap,
-}: Props) {
+export default function LocationSelectModal({ visible, onClose, onSelect, onOpenMap }: Props) {
   const [loading, setLoading] = useState(true);
   const [preferredLocations, setPreferredLocations] = useState<PreferredLocation[]>([]);
 
@@ -92,11 +79,7 @@ export default function LocationSelectModal({
         const places = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
         const place = places?.[0];
         label =
-          place?.district ||
-          place?.subregion ||
-          place?.city ||
-          place?.region ||
-          'Current area';
+          place?.district || place?.subregion || place?.city || place?.region || 'Current area';
       } catch {
         // keep fallback label
       }
@@ -105,7 +88,7 @@ export default function LocationSelectModal({
         label,
         lat: round(lat, 2),
         lng: round(lng, 2),
-        geohash: ngeohash.encode(lat, lng, 6),
+        geohash: ngeohash.encode(round(lat, 2), round(lng, 2), 6),
       });
 
       onClose();
@@ -118,7 +101,10 @@ export default function LocationSelectModal({
     <Modal visible={visible} transparent animationType="fade">
       <View style={styles.backdrop}>
         <View style={styles.card}>
-          <Text style={styles.title}>Choose starting location</Text>
+          <Text style={styles.title}>Choose a location</Text>
+          <Text style={styles.helperText}>
+            You can pick an area on the map without granting location access.
+          </Text>
 
           {loading ? (
             <ActivityIndicator />
@@ -130,18 +116,16 @@ export default function LocationSelectModal({
                   style={styles.option}
                   onPress={() => {
                     onSelect({
-                        geohash: loc.geohash,
-                        lat: loc.lat,
-                        lng: loc.lng,
-                        label: loc.publicLabel ?? 'Selected area',
-                        });
+                      geohash: loc.geohash,
+                      lat: loc.lat,
+                      lng: loc.lng,
+                      label: loc.publicLabel ?? 'Selected area',
+                    });
                     onClose();
-                  }}
-                >
-                <Text style={styles.optionText}>
+                  }}>
+                  <Text style={styles.optionText}>
                     {loc.privateLabel ?? loc.publicLabel ?? 'Saved place'}
-                </Text>
-                
+                  </Text>
                 </Pressable>
               ))}
 
@@ -154,8 +138,7 @@ export default function LocationSelectModal({
                 onPress={() => {
                   onClose();
                   onOpenMap();
-                }}
-              >
+                }}>
                 <Text style={styles.optionText}>Pick on map</Text>
               </Pressable>
             </>
@@ -187,6 +170,10 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
     marginBottom: 6,
+  },
+  helperText: {
+    color: '#6B7280',
+    lineHeight: 20,
   },
   option: {
     paddingVertical: 14,

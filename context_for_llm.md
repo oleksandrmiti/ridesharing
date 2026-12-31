@@ -362,49 +362,71 @@ matching/routing or operational needs justify it.
   the thesis. \| Treat production release, store compliance, support and
   operations as outstanding until verified. \|
 
-Current development context beyond the thesis indicates a working
-project direction using Expo/React Native, React 19, React Navigation,
-NativeWind, Zustand, Firebase Authentication, Firestore and
-geohash-based search, with Functions/FCM or related notification tooling
-under consideration. An authentication/email-verification gating issue
-has also been noted. This context is not sufficient to label each
-feature complete. The next engineering step should be a repository and
-Firebase audit that maps every requirement to code, tests and deployment
-evidence.
+The current repository is an Expo/React Native application using React
+19, React Navigation, NativeWind, Zustand, Firebase Authentication,
+Firestore, geohashes, and callable Cloud Functions. Repository changes
+now provide Ireland-wide signup, password recovery, 18+ self-attestation
+without DOB collection, user-selected locations, report/block flows,
+accepted-trip contact retrieval, and in-app account deletion. Privileged
+trip operations are handled by callable Functions; direct client writes
+to trip and lifecycle collections are denied by Firestore Rules.
+
+Seven Firestore Emulator rule tests pass, and TypeScript plus the
+Functions build pass. A separate emulator test invokes the transactional
+ride-request callable concurrently and confirms a one-seat ride cannot
+be overbooked. These results establish only local code behavior:
+broader callable lifecycle/error/retry paths, physical-device flows,
+push notifications, store readiness, and production deployment have not
+been verified. Changed files pass targeted lint/format checks, but the
+repository-wide lint command still reports Prettier violations in 13
+pre-existing, untouched files.
 
 ## 8. Requirements-to-implementation audit to perform next
 
-1.  Create a feature matrix with columns: requirement ID,
-    screen/component, service/collection, implemented, tested,
-    security-rule coverage, platform tested, known defects,
-    evidence/link.
-2.  Walk through registration, verification, login, logout, password
-    recovery and account deletion/deactivation on a clean test account.
-3.  Create rides as two separate users/devices; search from a third
-    user; test relevant and irrelevant routes/dates, empty results and
-    location permission denial.
-4.  Test request lifecycle end to end: request, duplicate request,
-    accept, decline, withdraw, cancellation, full ride, concurrent
-    requests and stale listings.
-5.  Verify Firestore Rules with adversarial cases: unauthenticated
-    reads/writes, changing another user's profile, changing another
-    driver's ride, forging request state and accessing private contact
-    data.
-6.  Check notifications on physical iOS and Android devices across
-    foreground, background and terminated states; verify token refresh
-    and cancellation/outcome messages.
-7.  Check profile editing, deactivation, data deletion, ratings
-    eligibility, report/block flows and whether private data is exposed
-    through search results.
-8.  Run automated lint/type checks, unit tests, component tests,
-    integration tests using Firebase Emulator Suite, and E2E smoke tests
-    for critical journeys.
-9.  Confirm current Firebase project configuration, indexes, billing
-    limits, Functions deployment, environment separation, secrets and
-    backup/export strategy.
-10. Record objective evidence for performance, reliability,
-    accessibility and load targets rather than assuming the targets are
-    met.
+The repository audit and initial hardening are complete; the following
+gates remain before public launch:
+
+1.  **Callable lifecycle tests:** extend emulator coverage for creation,
+    duplicate prevention, accept/reject, cancel/withdraw, access checks,
+    account deletion, malformed legacy records, and retry behavior. One
+    concurrent one-seat acceptance test already verifies transactional
+    seat protection; add cases for other lifecycle races.
+2.  **Native journeys:** test signup, email verification, password
+    recovery, profile completion, manual location selection, trip
+    creation/search, accepted contact, reporting/blocking, and deletion
+    on physical iOS and Android devices.
+3.  **Notifications and reliability:** verify whether trip status
+    notifications are implemented; test delivery/token lifecycle on
+    both platforms. Exercise offline, retry, loading, empty, stale-listing,
+    accessibility, and low-end device behavior.
+4.  **Privacy and safety operations:** obtain qualified Irish
+    legal/insurance advice; publish and require acceptance of Terms,
+    Privacy, safety, retention, and cost-sharing policies. Assign
+    moderation ownership and escalation/appeals procedures, add a public
+    support contact and web deletion-request resource, and confirm any
+    legally required retention before deleting report records.
+5.  **Production Firebase:** verify separate dev/staging/production
+    projects, deployment ownership, least-privilege IAM, App Check
+    enforcement, billing, indexes, backups/restore, monitoring, alerts,
+    secrets, and incident response. No production project or deployment
+    was supplied for this work.
+6.  **Store release:** configure application identifiers and signing;
+    publish support/privacy URLs; complete store privacy/data-safety,
+    deletion, and content disclosures; prepare reviewer access; and test
+    release builds and permissions.
+7.  **Dependency follow-up:** the root npm audit reports no high or
+    critical advisories but still reports five moderate advisories,
+    including three in the production dependency tree. The separate
+    Cloud Functions dependency audit is clean. Review upstream fixes
+    before launch rather than force-downgrading the Expo SDK.
+8.  **Launch evidence:** define pilot corridors and measurable
+    performance, safety-response, accessibility, and reliability
+    targets; retain test evidence and conduct a controlled pilot before
+    expanding.
+
+Local validation currently uses Node.js 24.12 or later. The Firebase
+Emulator Suite bundled with the current Firebase CLI requires JDK 25 for
+the rule-test command.
 
 ## 9. Proposed roadmap to public launch in Ireland
 

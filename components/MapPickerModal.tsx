@@ -12,26 +12,20 @@ type Props = {
   initialRegion?: Region;
 };
 
-const round = (v: number, decimals: number) =>
-  Math.round(v * 10 ** decimals) / 10 ** decimals;
+const round = (v: number, decimals: number) => Math.round(v * 10 ** decimals) / 10 ** decimals;
 
 const GEOHASH_PRECISION = 6;
 
-export default function MapPickerModal({
-  visible,
-  onClose,
-  onConfirm,
-  initialRegion,
-}: Props) {
+export default function MapPickerModal({ visible, onClose, onConfirm, initialRegion }: Props) {
   const mapRef = useRef<MapView>(null);
 
   const defaultRegion = useMemo<Region>(
     () =>
       initialRegion ?? {
-        latitude: 51.885,
-        longitude: -8.533,
-        latitudeDelta: 0.02,
-        longitudeDelta: 0.02,
+        latitude: 53.4,
+        longitude: -7.9,
+        latitudeDelta: 3.2,
+        longitudeDelta: 3.2,
       },
     [initialRegion]
   );
@@ -64,39 +58,35 @@ export default function MapPickerModal({
     }
   };
 
-const onSave = async () => {
-  const lat = round(region.latitude, 2);
-  const lng = round(region.longitude, 2);
+  const onSave = async () => {
+    const lat = round(region.latitude, 2);
+    const lng = round(region.longitude, 2);
 
-  let publicLabel = 'Pinned area';
+    let publicLabel = 'Pinned area';
 
-  try {
-    const places = await Location.reverseGeocodeAsync({
-      latitude: region.latitude,
-      longitude: region.longitude,
+    try {
+      const places = await Location.reverseGeocodeAsync({
+        latitude: region.latitude,
+        longitude: region.longitude,
+      });
+
+      const place = places?.[0];
+
+      publicLabel =
+        place?.district || place?.subregion || place?.city || place?.region || 'Pinned area';
+    } catch {
+      // fallback label
+    }
+
+    onConfirm({
+      label: publicLabel,
+      lat,
+      lng,
+      geohash: ngeohash.encode(lat, lng, GEOHASH_PRECISION),
     });
 
-    const place = places?.[0];
-
-    publicLabel =
-      place?.district ||
-      place?.subregion ||
-      place?.city ||
-      place?.region ||
-      'Pinned area';
-  } catch {
-    // fallback label
-  }
-
-  onConfirm({
-    label: publicLabel,
-    lat,
-    lng,
-    geohash: ngeohash.encode(region.latitude, region.longitude, GEOHASH_PRECISION),
-  });
-
-  onClose();
-};
+    onClose();
+  };
 
   return (
     <Modal visible={visible} animationType="slide">
@@ -123,9 +113,9 @@ const onSave = async () => {
         </View>
 
         <View style={styles.bottomCard}>
-          <Text style={styles.title}>Choose pickup area</Text>
+          <Text style={styles.title}>Choose an area</Text>
           <Text style={styles.coords}>
-            {region.latitude.toFixed(4)}, {region.longitude.toFixed(4)}
+            Move the map to the meeting area; exact coordinates stay private.
           </Text>
 
           <Pressable onPress={onSave} style={styles.confirmButton}>

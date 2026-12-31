@@ -6,14 +6,34 @@ import {
   StyleSheet,
   Alert,
   Pressable,
+  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { doc, getDoc, collection, onSnapshot, query, where, orderBy, limit } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  collection,
+  onSnapshot,
+  query,
+  where,
+  orderBy,
+  limit,
+} from 'firebase/firestore';
 import { db, auth } from '../../utils/firebase';
-import { createRideRequest, cancelRide, acceptRideRequest, rejectRideRequest } from '../../utils/firestoreWrites';
+import {
+  acceptRideRequest,
+  cancelRide,
+  createRideRequest,
+  rejectRideRequest,
+  withdrawRideRequest,
+} from '../../utils/firestoreWrites';
 import { useNavigation } from '@react-navigation/native';
-import { ScrollView } from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
+import SafetyActions from '../../components/SafetyActions';
+import LocationSelectModal from '../../components/LocationSelectModal';
+import MapPickerModal from '../../components/MapPickerModal';
+import AcceptedTripContact from '../../components/AcceptedTripContact';
+import type { GeoLite } from '../../store/firestore';
 
 type Props = {
   route: {
@@ -55,11 +75,7 @@ function formatTime(ts: any) {
   if (!ts) return '--:--';
 
   const date =
-    typeof ts?.toDate === 'function'
-      ? ts.toDate()
-      : ts instanceof Date
-      ? ts
-      : new Date(ts);
+    typeof ts?.toDate === 'function' ? ts.toDate() : ts instanceof Date ? ts : new Date(ts);
 
   return date.toLocaleTimeString([], {
     hour: '2-digit',
@@ -73,9 +89,14 @@ export default function RideDetails({ route }: Props) {
   const [ride, setRide] = useState<RideDetailsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  const [changingRequest, setChangingRequest] = useState(false);
   const [requests, setRequests] = useState<any[]>([]);
+  const [selectedPickup, setSelectedPickup] = useState<GeoLite | null>(null);
+  const [locationSelectOpen, setLocationSelectOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const currentUid = auth.currentUser?.uid;
   const isOwner = currentUid === ride?.driverId;
+  const [myRequestId, setMyRequestId] = useState<string | null>(null);
   const [myRequestStatus, setMyRequestStatus] = useState<string | null>(null);
   const alreadyRequestedOrJoined = myRequestStatus === 'pending' || myRequestStatus === 'accepted';
   const visiblePassengerRequests = requests.filter((request) =>
@@ -121,8 +142,10 @@ export default function RideDetails({ route }: Props) {
 
     const unsub = onSnapshot(q, (snapshot) => {
       if (snapshot.empty) {
+        setMyRequestId(null);
         setMyRequestStatus(null);
       } else {
+        setMyRequestId(snapshot.docs[0].id);
         setMyRequestStatus((snapshot.docs[0].data() as any).status);
       }
     });
@@ -131,46 +154,50 @@ export default function RideDetails({ route }: Props) {
   }, [rideId]);
 
   useEffect(() => {
+    const user = auth.currentUser;
+    if (!user || !rideId) return;
+
     const q = query(
       collection(db, 'rideRequests'),
       where('rideId', '==', rideId),
-      orderBy('createdAt', 'desc')
+      where('driverId', '==', user.uid),
+      orderBy('createdAt', 'desc'),
+      limit(50)
     );
 
-    const unsub = onSnapshot(q, (snapshot) => {
-      setRequests(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        setRequests(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      (error) => {
+        console.error('Failed to load passenger requests:', error);
+        Alert.alert('Failed to load requests', error.message);
+      }
+    );
 
     return unsub;
   }, [rideId]);
 
-  const getDefaultPickup = async () => {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Not authenticated');
+  const getDefaultPickup = async (): Promise<GeoLite | null> => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Not authenticated');
 
-  const snap = await getDoc(doc(db, 'users', user.uid));
-  const data = snap.exists() ? (snap.data() as any) : null;
+    const snap = await getDoc(doc(db, 'users', user.uid));
+    const data = snap.exists() ? (snap.data() as any) : null;
+    const locations = Array.isArray(data?.preferredLocations) ? data.preferredLocations : [];
+    const defaultId = data?.defaultPreferredLocationId;
+    const selected = locations.find((location: any) => location.id === defaultId) ?? locations[0];
 
-  const locations = Array.isArray(data?.preferredLocations)
-    ? data.preferredLocations
-    : [];
+    if (!selected) return null;
 
-  const defaultId = data?.defaultPreferredLocationId;
-
-  const selected =
-    locations.find((loc: any) => loc.id === defaultId) ?? locations[0];
-
-  if (!selected) {
-    throw new Error('Please add a preferred pickup location in your profile first.');
-  }
-
-  return {
-    geohash: selected.geohash,
-    lat: selected.lat,
-    lng: selected.lng,
-    label: selected.publicLabel ?? selected.label ?? 'Pickup area',
+    return {
+      geohash: selected.geohash,
+      lat: selected.lat,
+      lng: selected.lng,
+      label: selected.publicLabel ?? selected.label ?? 'Pickup area',
+    };
   };
-};
 
   const onRequestToJoin = async () => {
     if (!ride) return;
@@ -196,15 +223,16 @@ export default function RideDetails({ route }: Props) {
       return;
     }
 
-    const pickup = await getDefaultPickup();
-
     try {
       setJoining(true);
-      
+      const pickup = selectedPickup ?? (await getDefaultPickup());
+      if (!pickup) {
+        setLocationSelectOpen(true);
+        return;
+      }
+
       await createRideRequest({
         rideId: ride.id,
-        driverId: ride.driverId,
-        driverName: ride.driverName,
         pickup,
         seatsRequested: 1,
         message: '',
@@ -238,7 +266,6 @@ export default function RideDetails({ route }: Props) {
       await acceptRideRequest({
         requestId: request.id,
         rideId: ride.id,
-        seatsRequested: request.seatsRequested,
       });
 
       Alert.alert('Request accepted');
@@ -249,9 +276,25 @@ export default function RideDetails({ route }: Props) {
 
   const onRejectRequest = async (request: any) => {
     try {
-      await rejectRideRequest(request.id);
+      await rejectRideRequest({ requestId: request.id, rideId });
     } catch (e: any) {
       Alert.alert('Failed to reject request', e?.message ?? 'Unknown error');
+    }
+  };
+
+  const onWithdrawRequest = async () => {
+    if (!ride || !myRequestId || !myRequestStatus) return;
+    try {
+      setChangingRequest(true);
+      await withdrawRideRequest({
+        requestId: myRequestId,
+        rideId: ride.id,
+      });
+      Alert.alert('Request withdrawn', 'Your request has been withdrawn.');
+    } catch (e: any) {
+      Alert.alert('Could not withdraw request', e?.message ?? 'Please try again.');
+    } finally {
+      setChangingRequest(false);
     }
   };
 
@@ -275,7 +318,7 @@ export default function RideDetails({ route }: Props) {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
-          <Text style={styles.title}>Ride Details</Text>
+        <Text style={styles.title}>Ride Details</Text>
 
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Driver name</Text>
@@ -292,7 +335,8 @@ export default function RideDetails({ route }: Props) {
 
           <Text style={styles.sectionLabel}>Arrival window</Text>
           <Text style={styles.value}>
-            {formatTime(ride.arrivalWindow?.earliestAt)} - {formatTime(ride.arrivalWindow?.latestAt)}
+            {formatTime(ride.arrivalWindow?.earliestAt)} -{' '}
+            {formatTime(ride.arrivalWindow?.latestAt)}
           </Text>
 
           <Text style={styles.sectionLabel}>Seats</Text>
@@ -322,8 +366,7 @@ export default function RideDetails({ route }: Props) {
                 longitude: ride.start.lng,
                 latitudeDelta: 0.08,
                 longitudeDelta: 0.08,
-              }}
-            >
+              }}>
               <Marker
                 coordinate={{
                   latitude: ride.start.lat,
@@ -376,6 +419,14 @@ export default function RideDetails({ route }: Props) {
 
             {requests.length === 0 ? (
               <Text style={styles.helperText}>No passenger requests yet.</Text>
+            ) : alreadyRequestedOrJoined ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onWithdrawRequest}
+                disabled={changingRequest}
+                style={[styles.secondaryButton, changingRequest && { opacity: 0.6 }]}>
+                <Text>{changingRequest ? 'Withdrawing...' : 'Withdraw request'}</Text>
+              </Pressable>
             ) : (
               requests.map((request) => (
                 <View key={request.id} style={styles.offerCard}>
@@ -395,22 +446,31 @@ export default function RideDetails({ route }: Props) {
 
                   <Text style={styles.value}>Status: {request.status}</Text>
                   <Text style={styles.value}>Seats: {request.seatsRequested}</Text>
+                  {request.status === 'accepted' ? (
+                    <AcceptedTripContact
+                      relationshipId={request.id}
+                      relationshipType="rideRequest"
+                    />
+                  ) : null}
 
                   {request.message ? (
                     <Text style={styles.value}>Message: {request.message}</Text>
                   ) : null}
-
-                  {request.status === 'accepted' && request.passengerPhone ? (
-                    <Text style={styles.value}>Contact: {request.passengerPhone}</Text>
+                  {request.passengerId ? (
+                    <SafetyActions reportedUserId={request.passengerId} rideId={ride.id} />
                   ) : null}
 
                   {request.status === 'pending' ? (
                     <View style={styles.actionRow}>
-                      <Pressable onPress={() => onAcceptRequest(request)} style={styles.acceptButton}>
+                      <Pressable
+                        onPress={() => onAcceptRequest(request)}
+                        style={styles.acceptButton}>
                         <Text style={styles.acceptText}>Accept</Text>
                       </Pressable>
 
-                      <Pressable onPress={() => onRejectRequest(request)} style={styles.rejectButton}>
+                      <Pressable
+                        onPress={() => onRejectRequest(request)}
+                        style={styles.rejectButton}>
                         <Text style={styles.rejectText}>Reject</Text>
                       </Pressable>
                     </View>
@@ -419,39 +479,54 @@ export default function RideDetails({ route }: Props) {
               ))
             )}
           </>
+        ) : alreadyRequestedOrJoined ? (
+          <>
+            {myRequestStatus === 'accepted' ? (
+              <AcceptedTripContact
+                relationshipId={myRequestId ?? ''}
+                relationshipType="rideRequest"
+              />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              onPress={onWithdrawRequest}
+              disabled={changingRequest}
+              style={[styles.secondaryButton, changingRequest && { opacity: 0.6 }]}>
+              <Text>{changingRequest ? 'Withdrawing...' : 'Withdraw request'}</Text>
+            </Pressable>
+          </>
         ) : (
-              <Pressable
-                onPress={onRequestToJoin}
-                disabled={
-                  joining ||
-                  ride.status !== 'open' ||
-                  ride.seatsAvailable < 1 ||
-                  alreadyRequestedOrJoined
-                }
-                style={[
-                  styles.primaryButton,
-                  (joining ||
-                    ride.status !== 'open' ||
-                    ride.seatsAvailable < 1 ||
-                    alreadyRequestedOrJoined) && { opacity: 0.6 },
-                ]}
-              >
-                <Text style={styles.primaryButtonText}>
-                  {joining
-                    ? 'Sending request...'
-                    : myRequestStatus === 'pending'
-                    ? 'Request Pending'
-                    : myRequestStatus === 'accepted'
-                    ? 'Already Joined'
-                    : 'Request to Join'}
-                </Text>
-              </Pressable>
-            )}
+          <Pressable
+            onPress={onRequestToJoin}
+            disabled={joining || ride.status !== 'open' || ride.seatsAvailable < 1}
+            style={[
+              styles.primaryButton,
+              (joining || ride.status !== 'open' || ride.seatsAvailable < 1) && {
+                opacity: 0.6,
+              },
+            ]}>
+            <Text style={styles.primaryButtonText}>
+              {joining ? 'Sending request...' : 'Request to join'}
+            </Text>
+          </Pressable>
+        )}
 
+        {!isOwner ? <SafetyActions reportedUserId={ride.driverId} rideId={ride.id} /> : null}
         <Pressable onPress={() => navigation.goBack()} style={styles.secondaryButton}>
           <Text>Back</Text>
         </Pressable>
-    </ScrollView>
+      </ScrollView>
+      <LocationSelectModal
+        visible={locationSelectOpen}
+        onClose={() => setLocationSelectOpen(false)}
+        onSelect={setSelectedPickup}
+        onOpenMap={() => setMapOpen(true)}
+      />
+      <MapPickerModal
+        visible={mapOpen}
+        onClose={() => setMapOpen(false)}
+        onConfirm={setSelectedPickup}
+      />
     </SafeAreaView>
   );
 }

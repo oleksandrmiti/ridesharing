@@ -15,34 +15,44 @@ submission.
 
 ## Current project assessment
 
-The repository and `context_for_llm.md` support the Ireland-wide product
-direction, but the inspected code has material gaps:
+The original repository gaps have been addressed at the code level:
 
-- `screens/auth/signup.tsx` rejects email addresses outside
-  `@mycit.ie` and `@mymtu.ie`; `screens/auth/signin.tsx` still describes
-  MTU email as required.
-- `screens/auth/onboarding.tsx` requires course and year.
-- `screens/app/main.tsx` uses MTU Bishopstown as the default destination;
-  `components/CreateTripSheet.tsx` labels trips as to/from campus.
-- `utils/firestoreWrites.ts` checks ride capacity client-side before
-  batching updates. Concurrent accepts need trusted transactional
-  enforcement.
-- `screens/app/main.tsx` subscribes to all open rides or lift requests
-  rather than a bounded, paginated search.
-- `screens/app/userPreferences.tsx` deletes a profile document and
-  Firebase Auth user directly, but the inspected flow does not show
-  complete cleanup/retention handling for related rides and requests or
-  a web deletion-request path.
-- `app.json` does not show store bundle/package identifiers or location
-  permission copy. `package.json` has no test/build/release scripts.
-- No Firebase Rules, Functions, or deployment configuration appeared in
-  the inspected checked-in project layout. This does not establish what
-  is configured in the Firebase console; audit deployed services
-  separately.
+- Registration is Ireland-wide; onboarding uses 18+ self-attestation
+  without collecting date of birth or requiring student details.
+- Password recovery and mapped authentication errors are available.
+- Trips use commuter-selected locations; manual location selection does
+  not require location permission.
+- Trip creation, requests, offers, lifecycle changes, accepted-trip
+  contact access, and account deletion use authenticated callable
+  Functions. Capacity-sensitive acceptance uses Firestore transactions.
+- Firestore Rules deny direct client writes to trip lifecycle
+  collections and scope profiles, trip records, reports, and blocks.
+- Reads are bounded, indexes and deployment configuration are checked
+  in, and rule tests cover access and denial cases.
+- In-app reporting, blocking, unblocking, and account deletion flows
+  exist. This does not provide staffed moderation or a web deletion
+  request resource.
 
-Use the project’s `context_for_llm.md` as the product baseline, but
-verify every implementation and deployment claim against current code,
-tests, and Firebase configuration.
+These are repository-level findings only; no deployed Firebase
+environment, production operations, or physical-device release has been
+verified.
+
+### Verified repository status and outstanding launch gates
+
+| Area | Repository evidence | Remaining before public launch |
+| --- | --- | --- |
+| Accounts and locations | Ireland-wide signup, password recovery, 18+ self-attestation, optional location permission, and manual map selection are implemented. | Test clean account journeys on physical iOS and Android devices. |
+| Trip and account operations | Callable Functions enforce validation and transactional lifecycle changes; Firestore client writes are denied; a Firestore Emulator test confirms concurrent accepts cannot overbook one seat; account deletion cleans related records. | Expand callable tests to other lifecycle/error/retry paths; confirm data-retention requirements and deletion retry behavior. |
+| Access and safety | Rules cover profiles, trips, reports, and blocks; seven emulator rule tests pass. | Staff moderation, escalation/appeals, safety instructions, and a public support contact are not operationalized. |
+| Privacy and legal | Phone is optional and revealed through a callable only to accepted trip participants; self-attestation avoids DOB collection. | Obtain Irish legal/insurance review; publish and require acceptance of Terms, Privacy, safety, retention, and cost-sharing policies. Add a web deletion-request page. |
+| Production Firebase | Rules, indexes, Functions config, and deployment instructions are checked in. | Configure and verify separate projects, IAM, App Check enforcement, backups/restore, monitoring, alerts, budget controls, and incident response. No production project or deployment was supplied. |
+| Native release | Location permission copy is configured. | Set bundle/package IDs, signing, support/privacy URLs, store disclosures, and reviewer access; verify push notifications, accessibility, offline behavior, and release builds on devices. |
+| Dependencies | Firebase SDK, test library, and CLI are updated; Functions dependency audit is clean. | Root `npm audit` still reports five moderate advisories (three in the production dependency tree); review upstream fixes before launch. |
+| Validation | Typecheck, Functions lint/build, seven rules tests, and a concurrent seat-capacity test pass; changed files pass targeted lint/format checks. | Repository-wide `npm run lint` still fails Prettier in 13 pre-existing, untouched files; resolve that baseline before relying on the global check in CI. |
+
+Use the project’s `context_for_llm.md` as the product baseline. Verify
+all deployment, legal, policy, and store claims against the actual
+Firebase projects and release accounts before making them.
 
 ## Phased plan
 

@@ -13,6 +13,12 @@
       "@react-native-community/datetimepicker",
       "expo-status-bar",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Your location helps set approximate pickup and drop-off areas. You can also choose areas manually without granting location access."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#ffffff",
@@ -26,9 +32,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true
     },

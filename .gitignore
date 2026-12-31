@@ -1,7 +1,11 @@
 node_modules/
+functions/lib/
 .expo/
 dist/
 npm-debug.*
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
 *.jks
 *.p8
 *.p12

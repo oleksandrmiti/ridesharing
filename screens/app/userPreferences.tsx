@@ -1,28 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  Pressable,
-  Alert,
-  StyleSheet,
-  TextInput,
-  ScrollView,
-} from 'react-native';
+import { View, Text, Pressable, Alert, StyleSheet, TextInput, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { deleteUser, signOut } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import {
+  collection,
   doc,
   getDoc,
+  limit,
+  onSnapshot,
+  query,
   updateDoc,
-  deleteDoc,
   serverTimestamp,
+  where,
 } from 'firebase/firestore';
-import { auth, db } from '../../utils/firebase';
+import { auth, db, functions } from '../../utils/firebase';
 import Feather from '@expo/vector-icons/Feather';
 import LocationSelectModal from '../../components/LocationSelectModal';
 import MapPickerModal from '../../components/MapPickerModal';
 import type { GeoLite } from '../../store/firestore';
 import PrivateLabelModal from '../../components/PrivateLabelModal';
+import { unblockUser } from '../../utils/safety';
 
 type PreferredLocation = {
   id?: string;
@@ -41,14 +39,12 @@ export default function UserPreferences() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [course, setCourse] = useState('');
-  const [year, setYear] = useState('');
   const [ratingAvg, setRatingAvg] = useState<number | null>(null);
   const [ratingCount, setRatingCount] = useState(0);
   const [preferredLocations, setPreferredLocations] = useState<PreferredLocation[]>([]);
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [locationSelectOpen, setLocationSelectOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
-  const makeId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const [pendingGeo, setPendingGeo] = useState<GeoLite | null>(null);
   const [privateLabelOpen, setPrivateLabelOpen] = useState(false);
 
@@ -66,8 +62,6 @@ export default function UserPreferences() {
           setDisplayName(data.displayName ?? '');
           setEmail(data.email ?? user.email ?? '');
           setPhone(data.phone ?? '');
-          setCourse(data.course ?? '');
-          setYear(data.year?.toString?.() ?? '');
           setRatingAvg(typeof data.ratingAvg === 'number' ? data.ratingAvg : 5);
           setRatingCount(typeof data.ratingCount === 'number' ? data.ratingCount : 0);
           setPreferredLocations(
@@ -84,113 +78,131 @@ export default function UserPreferences() {
     loadProfile();
   }, []);
 
-const onDeletePreferredLocation = async (locationId?: string) => {
-  const user = auth.currentUser;
-  if (!user || !locationId) return;
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!user) return;
 
-  const nextLocations = preferredLocations.filter((loc) => loc.id !== locationId);
+    return onSnapshot(
+      query(collection(db, 'userBlocks'), where('blockerId', '==', user.uid), limit(100)),
+      (snapshot) => {
+        setBlockedUserIds(snapshot.docs.map((block) => block.data().blockedId as string));
+      },
+      (error) => {
+        console.error('Failed to load blocked users:', error);
+        Alert.alert('Failed to load blocked users', error.message);
+      }
+    );
+  }, []);
 
-  try {
-    setBusy(true);
+  const onDeletePreferredLocation = async (locationId?: string) => {
+    const user = auth.currentUser;
+    if (!user || !locationId) return;
 
-    await updateDoc(doc(db, 'users', user.uid), {
-      preferredLocations: nextLocations,
-      updatedAt: serverTimestamp(),
-    });
+    const nextLocations = preferredLocations.filter((loc) => loc.id !== locationId);
 
-    setPreferredLocations(nextLocations);
-  } catch (e: any) {
-    Alert.alert('Failed to delete location', e?.message ?? 'Unknown error');
-  } finally {
-    setBusy(false);
-  }
-};
+    try {
+      setBusy(true);
 
-const onLocationPicked = (geo: GeoLite) => {
-  setPendingGeo(geo);
-  setPrivateLabelOpen(true);
-};
+      await updateDoc(doc(db, 'users', user.uid), {
+        preferredLocations: nextLocations,
+        updatedAt: serverTimestamp(),
+      });
 
-const onConfirmPrivateLabel = async (privateLabel: string) => {
-  const user = auth.currentUser;
-  if (!user || !pendingGeo) return;
-
-  const loc = {
-    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    privateLabel,
-    publicLabel: pendingGeo.label ?? 'Selected area',
-    geohash: pendingGeo.geohash,
-    lat: pendingGeo.lat,
-    lng: pendingGeo.lng,
-    createdAt: new Date().toISOString(),
+      setPreferredLocations(nextLocations);
+    } catch (e: any) {
+      Alert.alert('Failed to delete location', e?.message ?? 'Unknown error');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const nextLocations = [...preferredLocations, loc];
+  const onLocationPicked = (geo: GeoLite) => {
+    setPendingGeo(geo);
+    setPrivateLabelOpen(true);
+  };
 
-  try {
-    setBusy(true);
+  const onConfirmPrivateLabel = async (privateLabel: string) => {
+    const user = auth.currentUser;
+    if (!user || !pendingGeo) return;
 
-    const updateData: any = {
-      preferredLocations: nextLocations,
-      updatedAt: serverTimestamp(),
+    const loc = {
+      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      privateLabel,
+      publicLabel: pendingGeo.label ?? 'Selected area',
+      geohash: pendingGeo.geohash,
+      lat: pendingGeo.lat,
+      lng: pendingGeo.lng,
+      createdAt: new Date().toISOString(),
     };
 
-    if (preferredLocations.length === 0) {
-      updateData.defaultPreferredLocationId = loc.id;
+    const nextLocations = [...preferredLocations, loc];
+
+    try {
+      setBusy(true);
+
+      const updateData: any = {
+        preferredLocations: nextLocations,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (preferredLocations.length === 0) {
+        updateData.defaultPreferredLocationId = loc.id;
+      }
+
+      await updateDoc(doc(db, 'users', user.uid), updateData);
+
+      setPreferredLocations(nextLocations);
+      setPendingGeo(null);
+      setPrivateLabelOpen(false);
+    } catch (e: any) {
+      Alert.alert('Failed to add location', e?.message ?? 'Unknown error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onSaveProfile = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+
+    const name = displayName.trim();
+    if (!name) {
+      Alert.alert('Missing name', 'Please enter your name.');
+      return;
     }
 
-    await updateDoc(doc(db, 'users', user.uid), updateData);
+    if (name.length > 80) {
+      Alert.alert('Name too long', 'Your name must be 80 characters or fewer.');
+      return;
+    }
 
-    setPreferredLocations(nextLocations);
-    setPendingGeo(null);
-    setPrivateLabelOpen(false);
-  } catch (e: any) {
-    Alert.alert('Failed to add location', e?.message ?? 'Unknown error');
-  } finally {
-    setBusy(false);
-  }
-};
+    try {
+      setBusy(true);
 
-const onSaveProfile = async () => {
-  const user = auth.currentUser;
-  if (!user) return;
-
-  const yearNum = Number(year);
-
-  if (!displayName.trim()) {
-    Alert.alert('Missing name', 'Please enter your name.');
-    return;
-  }
-
-  if (!phone.trim()) {
-    Alert.alert('Missing phone', 'Please enter your phone number.');
-    return;
-  }
-
-  if (!course.trim()) {
-    Alert.alert('Missing course', 'Please enter your course.');
-    return;
-  }
-
-  if (!Number.isInteger(yearNum) || yearNum < 1 || yearNum > 4) {
-    Alert.alert('Invalid year', 'Please enter a valid year between 1 and 4.');
-    return;
-  }
-
-  try {
-    setBusy(true);
-
-    await updateDoc(doc(db, 'users', user.uid), {
-      displayName: displayName.trim(),
-      course: course.trim(),
-      year: yearNum,
-      phone: phone.trim(),
-      updatedAt: serverTimestamp(),
+      await updateDoc(doc(db, 'users', user.uid), {
+        displayName: name,
+        phone: phone.trim(),
+        updatedAt: serverTimestamp(),
       });
 
       Alert.alert('Profile updated', 'Your profile has been saved.');
     } catch (e: any) {
       Alert.alert('Failed to save profile', e?.message ?? 'Unknown error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onUnblockUser = async (blockedId: string) => {
+    try {
+      setBusy(true);
+      await unblockUser(blockedId);
+      setBlockedUserIds((current) => current.filter((id) => id !== blockedId));
+    } catch (error) {
+      Alert.alert(
+        'Could not unblock user',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
     } finally {
       setBusy(false);
     }
@@ -256,9 +268,12 @@ const onSaveProfile = async () => {
 
             try {
               setBusy(true);
-
-              await deleteDoc(doc(db, 'users', user.uid));
-              await deleteUser(user);
+              const removeAccount = httpsCallable<Record<string, never>, { ok: true }>(
+                functions,
+                'deleteAccount'
+              );
+              await removeAccount({});
+              await signOut(auth);
             } catch (e: any) {
               if (e?.code === 'auth/requires-recent-login') {
                 Alert.alert(
@@ -288,9 +303,7 @@ const onSaveProfile = async () => {
   }
 
   const ratingLabel =
-    ratingCount === 0
-      ? 'New user'
-      : `${ratingAvg?.toFixed(1) ?? '5.0'} ⭐ (${ratingCount})`;
+    ratingCount === 0 ? 'New user' : `${ratingAvg?.toFixed(1) ?? '5.0'} ⭐ (${ratingCount})`;
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -314,82 +327,80 @@ const onSaveProfile = async () => {
             style={styles.input}
           />
 
-          <Text style={styles.label}>Phone</Text>
+          <Text style={styles.label}>Phone (optional)</Text>
           <TextInput
             value={phone}
             onChangeText={setPhone}
-            placeholder="Your phone number"
+            placeholder="Add a number for ride coordination"
             style={styles.input}
             keyboardType="phone-pad"
-          />
-
-          <Text style={styles.label}>Course</Text>
-          <TextInput
-            value={course}
-            onChangeText={setCourse}
-            placeholder="Course"
-            style={styles.input}
-          />
-
-          <Text style={styles.label}>Year</Text>
-          <TextInput
-            value={year}
-            onChangeText={setYear}
-            placeholder="Year"
-            keyboardType="number-pad"
-            style={styles.input}
           />
 
           <Pressable
             disabled={busy}
             onPress={onSaveProfile}
-            style={[styles.primaryButton, busy && styles.disabled]}
-          >
+            style={[styles.primaryButton, busy && styles.disabled]}>
             <Text style={styles.primaryButtonText}>Save Profile</Text>
           </Pressable>
         </View>
 
-<View style={styles.card}>
-  <Text style={styles.sectionTitle}>Preferred Locations</Text>
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Preferred Locations</Text>
 
-  {preferredLocations.length === 0 ? (
-    <Text style={styles.helperText}>No preferred locations saved yet.</Text>
-  ) : (
-    preferredLocations.map((loc, index) => (
-      <View key={loc.id ?? index} style={styles.locationItem}>
-        <View style={{ flex: 1 }}>
-            <Text style={styles.locationTitle}>
-              {loc.privateLabel ?? loc.label ?? 'Saved location'}
-            </Text>
-            <Text style={styles.locationSub}>
-              Public area: {loc.publicLabel ?? loc.label ?? 'Unknown area'}
-            </Text>
-          </View>
+          {preferredLocations.length === 0 ? (
+            <Text style={styles.helperText}>No preferred locations saved yet.</Text>
+          ) : (
+            preferredLocations.map((loc, index) => (
+              <View key={loc.id ?? index} style={styles.locationItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.locationTitle}>
+                    {loc.privateLabel ?? loc.label ?? 'Saved location'}
+                  </Text>
+                  <Text style={styles.locationSub}>
+                    Public area: {loc.publicLabel ?? loc.label ?? 'Unknown area'}
+                  </Text>
+                </View>
 
-          <Pressable
-            disabled={busy}
-            onPress={() => onDeletePreferredLocation(loc.id)}
-            style={styles.smallDeleteButton}
-          >
-            <Text style={styles.smallDeleteText}>Delete</Text>
-          </Pressable>
-        </View>
-        )
-      )
-    )
-  }
+                <View style={styles.card}>
+                  <Text style={styles.sectionTitle}>Blocked Users</Text>
+                  {blockedUserIds.length === 0 ? (
+                    <Text style={styles.helperText}>You have not blocked anyone.</Text>
+                  ) : (
+                    blockedUserIds.map((blockedId) => (
+                      <View key={blockedId} style={styles.locationItem}>
+                        <Text style={styles.locationTitle}>Blocked account</Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={() => onUnblockUser(blockedId)}
+                          style={styles.smallDeleteButton}>
+                          <Text style={styles.smallDeleteText}>Unblock</Text>
+                        </Pressable>
+                      </View>
+                    ))
+                  )}
+                </View>
+
+                <Pressable
+                  disabled={busy}
+                  onPress={() => onDeletePreferredLocation(loc.id)}
+                  style={styles.smallDeleteButton}>
+                  <Text style={styles.smallDeleteText}>Delete</Text>
+                </Pressable>
+              </View>
+            ))
+          )}
 
           <Pressable
             disabled={busy}
             onPress={() => setLocationSelectOpen(true)}
-            style={[styles.button, busy && styles.disabled]}
-          >
+            style={[styles.button, busy && styles.disabled]}>
             <Text style={styles.buttonText}>Add Preferred Location</Text>
           </Pressable>
 
           <Text style={styles.privacyNote}>
-            Private labels like “Home” are only visible to you. Other users only see the
-            public area label.
+            Private labels like “Home” are only visible to you. Other users only see the public area
+            label.
           </Text>
         </View>
 
@@ -399,24 +410,21 @@ const onSaveProfile = async () => {
           <Pressable
             disabled={busy}
             onPress={onDisableAccount}
-            style={[styles.button, busy && styles.disabled]}
-          >
+            style={[styles.button, busy && styles.disabled]}>
             <Text style={styles.buttonText}>Disable Account</Text>
           </Pressable>
 
           <Pressable
             disabled={busy}
             onPress={onDeleteAccount}
-            style={[styles.deleteButton, busy && styles.disabled]}
-          >
+            style={[styles.deleteButton, busy && styles.disabled]}>
             <Text style={styles.deleteText}>Delete Account</Text>
           </Pressable>
 
           <Pressable
             disabled={busy}
             onPress={onSignOut}
-            style={[styles.button, busy && styles.disabled]}
-          >
+            style={[styles.button, busy && styles.disabled]}>
             <Text style={styles.deleteText}>Sign Out</Text>
             <Feather name="log-out" size={20} color="red" />
           </Pressable>
@@ -461,7 +469,7 @@ const onSaveProfile = async () => {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, paddingBottom: -33,},
+  safe: { flex: 1, paddingBottom: -33 },
   container: {
     padding: 16,
     gap: 14,
