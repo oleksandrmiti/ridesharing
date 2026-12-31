@@ -10,6 +10,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
 import { useAuthStore } from 'store/authStore'
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 export default function App() {
   const colorScheme = useColorScheme();
@@ -61,8 +62,10 @@ export default function App() {
     }, [setUser, setInitializing, setProfileCompleted]);
 
   return (
-  <GestureHandlerRootView style={{ flex: 1 }}>
-    <Navigation theme={theme} />
-  </GestureHandlerRootView>
+  <SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <Navigation theme={theme} />
+    </GestureHandlerRootView>
+  </SafeAreaProvider>
   );
 }

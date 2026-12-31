@@ -55,8 +55,6 @@ export default function MyTripsScreen() {
   useEffect(() => {
     if (!uid) return;
 
-    setLoading(true);
-
     const unsubscribers: Array<() => void> = [];
 
     const subscribe = (

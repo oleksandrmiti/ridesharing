@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   View,
@@ -27,10 +27,6 @@ export default function PrivateLabelModal({
   onConfirm,
 }: Props) {
   const [label, setLabel] = useState(defaultValue);
-
-  useEffect(() => {
-    if (visible) setLabel(defaultValue);
-  }, [visible, defaultValue]);
 
   const handleConfirm = () => {
     Keyboard.dismiss();
