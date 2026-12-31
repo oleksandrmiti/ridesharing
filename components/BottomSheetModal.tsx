@@ -1,32 +1,37 @@
-import React, { forwardRef, useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useMemo } from 'react';
+import { StyleSheet } from 'react-native';
 import BottomSheet, { BottomSheetView, BottomSheetBackdrop } from '@gorhom/bottom-sheet';
 
 type Props = {
   children: React.ReactNode;
+  index: number;
+  onChange: (index: number) => void;
 };
 
-const AppBottomSheet = forwardRef<BottomSheet, Props>(({ children }, ref) => {
+const AppBottomSheet = ({ children, index, onChange }: Props) => {
   const snapPoints = useMemo(() => ['55%', '85%'], []);
 
   return (
     <BottomSheet
-      ref={ref}
-      index={-1}
+      index={index}
+      onChange={onChange}
       snapPoints={snapPoints}
       enablePanDownToClose
       backdropComponent={(props) => (
-        <BottomSheetBackdrop {...props} appearsOnIndex={0} disappearsOnIndex={-1} opacity={0.35} />
+        <BottomSheetBackdrop
+          {...props}
+          appearsOnIndex={0}
+          disappearsOnIndex={-1}
+          enableTouchThrough={index === -1}
+          opacity={0.35}
+        />
       )}
       backgroundStyle={styles.sheetBackground}
-      handleIndicatorStyle={styles.handle}
-    >
-      <BottomSheetView style={styles.content}>
-        {children}
-      </BottomSheetView>
+      handleIndicatorStyle={styles.handle}>
+      <BottomSheetView style={styles.content}>{children}</BottomSheetView>
     </BottomSheet>
   );
-});
+};
 
 export default AppBottomSheet;
 

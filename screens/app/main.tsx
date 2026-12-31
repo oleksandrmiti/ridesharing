@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,9 +8,10 @@ import {
   Alert,
   Pressable,
   TextInput,
+  Keyboard,
+  TouchableWithoutFeedback,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import BottomSheet from '@gorhom/bottom-sheet';
 import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
 
@@ -82,10 +83,10 @@ type LiftRequestListItem = {
 };
 
 const Main = () => {
-  const sheetRef = useRef<BottomSheet>(null);
   const navigation = useNavigation<any>();
 
   const [sheetOpenKey, setSheetOpenKey] = useState(0);
+  const [sheetIndex, setSheetIndex] = useState(-1);
   const [mode, setMode] = useState<FeedMode>('RIDES');
 
   const [rides, setRides] = useState<RideListItem[]>([]);
@@ -186,12 +187,13 @@ const Main = () => {
   };
 
   const onOpenSheet = () => {
+    Keyboard.dismiss();
     setSheetOpenKey((prev) => prev + 1);
-    sheetRef.current?.snapToIndex(0);
+    setSheetIndex(0);
   };
 
   const onCloseSheet = () => {
-    sheetRef.current?.close();
+    setSheetIndex(-1);
   };
 
   const onCreateDriverRide = async (draft: DriverRideDraft) => {
@@ -237,102 +239,114 @@ const Main = () => {
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
-      <View style={styles.container}>
-        <Text style={styles.title}>
-          {mode === 'RIDES' ? 'Available rides' : 'Passengers looking for a ride'}
-        </Text>
-
-        <View style={styles.segmentRow}>
-          <Pressable
-            onPress={() => changeMode('RIDES')}
-            style={[styles.segmentButton, mode === 'RIDES' && styles.segmentButtonActive]}>
-            <Text style={[styles.segmentText, mode === 'RIDES' && styles.segmentTextActive]}>
-              Rides
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+        <View style={styles.screenContent}>
+          <View style={styles.container}>
+            <Text style={styles.title}>
+              {mode === 'RIDES' ? 'Available rides' : 'Passengers looking for a ride'}
             </Text>
-          </Pressable>
 
-          <Pressable
-            onPress={() => changeMode('LIFT_REQUESTS')}
-            style={[styles.segmentButton, mode === 'LIFT_REQUESTS' && styles.segmentButtonActive]}>
-            <Text
-              style={[styles.segmentText, mode === 'LIFT_REQUESTS' && styles.segmentTextActive]}>
-              Lift Requests
-            </Text>
-          </Pressable>
+            <View style={styles.segmentRow}>
+              <Pressable
+                onPress={() => changeMode('RIDES')}
+                style={[styles.segmentButton, mode === 'RIDES' && styles.segmentButtonActive]}>
+                <Text style={[styles.segmentText, mode === 'RIDES' && styles.segmentTextActive]}>
+                  Rides
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => changeMode('LIFT_REQUESTS')}
+                style={[
+                  styles.segmentButton,
+                  mode === 'LIFT_REQUESTS' && styles.segmentButtonActive,
+                ]}>
+                <Text
+                  style={[
+                    styles.segmentText,
+                    mode === 'LIFT_REQUESTS' && styles.segmentTextActive,
+                  ]}>
+                  Lift Requests
+                </Text>
+              </Pressable>
+            </View>
+
+            <TextInput
+              accessibilityLabel="Search upcoming trips by town, destination, or date"
+              autoCapitalize="words"
+              clearButtonMode="while-editing"
+              onChangeText={setSearchText}
+              placeholder="Search towns, destinations, or date"
+              returnKeyType="search"
+              value={searchText}
+              style={styles.searchInput}
+            />
+
+            {blocksLoadFailed ? (
+              <View style={styles.centered}>
+                <Text style={styles.emptyTitle}>Safety settings are unavailable</Text>
+                <Text style={styles.helperText}>
+                  Listings are hidden until your block list loads.
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setBlocksLoadFailed(false);
+                    setBlocksLoading(true);
+                    setBlocksRetryKey((current) => current + 1);
+                  }}
+                  style={styles.retryButton}>
+                  <Text style={styles.retryText}>Try again</Text>
+                </Pressable>
+              </View>
+            ) : loading || blocksLoading ? (
+              <View style={styles.centered}>
+                <ActivityIndicator size="large" />
+                <Text style={styles.helperText}>Loading...</Text>
+              </View>
+            ) : visibleData.length === 0 ? (
+              <View style={styles.centered}>
+                <Text style={styles.emptyTitle}>
+                  {searchText.trim() ? 'No matching trips' : 'Nothing here yet'}
+                </Text>
+                <Text style={styles.helperText}>
+                  {searchText.trim()
+                    ? 'Try another town or clear your search.'
+                    : 'Tap + to create the first one.'}
+                </Text>
+              </View>
+            ) : (
+              <FlatList
+                data={visibleData}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.listContent}
+                showsVerticalScrollIndicator={false}
+                renderItem={({ item }) =>
+                  'driverId' in item ? (
+                    <RideCard
+                      ride={item}
+                      onPress={() => {
+                        navigation.navigate('RideDetails', { rideId: item.id });
+                      }}
+                    />
+                  ) : (
+                    <LiftRequestCard
+                      request={item}
+                      onPress={() => {
+                        navigation.navigate('LiftRequestDetails', { liftRequestId: item.id });
+                      }}
+                    />
+                  )
+                }
+              />
+            )}
+          </View>
         </View>
-
-        <TextInput
-          accessibilityLabel="Search upcoming trips by town, destination, or date"
-          autoCapitalize="words"
-          clearButtonMode="while-editing"
-          onChangeText={setSearchText}
-          placeholder="Search towns, destinations, or date"
-          returnKeyType="search"
-          value={searchText}
-          style={styles.searchInput}
-        />
-
-        {blocksLoadFailed ? (
-          <View style={styles.centered}>
-            <Text style={styles.emptyTitle}>Safety settings are unavailable</Text>
-            <Text style={styles.helperText}>Listings are hidden until your block list loads.</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setBlocksLoadFailed(false);
-                setBlocksLoading(true);
-                setBlocksRetryKey((current) => current + 1);
-              }}
-              style={styles.retryButton}>
-              <Text style={styles.retryText}>Try again</Text>
-            </Pressable>
-          </View>
-        ) : loading || blocksLoading ? (
-          <View style={styles.centered}>
-            <ActivityIndicator size="large" />
-            <Text style={styles.helperText}>Loading...</Text>
-          </View>
-        ) : visibleData.length === 0 ? (
-          <View style={styles.centered}>
-            <Text style={styles.emptyTitle}>
-              {searchText.trim() ? 'No matching trips' : 'Nothing here yet'}
-            </Text>
-            <Text style={styles.helperText}>
-              {searchText.trim()
-                ? 'Try another town or clear your search.'
-                : 'Tap + to create the first one.'}
-            </Text>
-          </View>
-        ) : (
-          <FlatList
-            data={visibleData}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            renderItem={({ item }) =>
-              'driverId' in item ? (
-                <RideCard
-                  ride={item}
-                  onPress={() => {
-                    navigation.navigate('RideDetails', { rideId: item.id });
-                  }}
-                />
-              ) : (
-                <LiftRequestCard
-                  request={item}
-                  onPress={() => {
-                    navigation.navigate('LiftRequestDetails', { liftRequestId: item.id });
-                  }}
-                />
-              )
-            }
-          />
-        )}
-      </View>
+      </TouchableWithoutFeedback>
 
       <Fab onPress={onOpenSheet} />
 
-      <AppBottomSheet ref={sheetRef}>
+      <AppBottomSheet index={sheetIndex} onChange={setSheetIndex}>
         <CreateTripSheet
           key={sheetOpenKey}
           defaultPickup={null}
@@ -348,6 +362,9 @@ const Main = () => {
 export default Main;
 
 const styles = StyleSheet.create({
+  screenContent: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     paddingHorizontal: 16,

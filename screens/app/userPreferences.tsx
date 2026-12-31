@@ -361,25 +361,6 @@ export default function UserPreferences() {
                   </Text>
                 </View>
 
-                <View style={styles.card}>
-                  <Text style={styles.sectionTitle}>Blocked Users</Text>
-                  {blockedUserIds.length === 0 ? (
-                    <Text style={styles.helperText}>You have not blocked anyone.</Text>
-                  ) : (
-                    blockedUserIds.map((blockedId) => (
-                      <View key={blockedId} style={styles.locationItem}>
-                        <Text style={styles.locationTitle}>Blocked account</Text>
-                        <Pressable
-                          accessibilityRole="button"
-                          disabled={busy}
-                          onPress={() => onUnblockUser(blockedId)}
-                          style={styles.smallDeleteButton}>
-                          <Text style={styles.smallDeleteText}>Unblock</Text>
-                        </Pressable>
-                      </View>
-                    ))
-                  )}
-                </View>
 
                 <Pressable
                   disabled={busy}
@@ -406,6 +387,26 @@ export default function UserPreferences() {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Account Actions</Text>
+
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Blocked Users</Text>
+                  {blockedUserIds.length === 0 ? (
+                    <Text style={styles.helperText}>You have not blocked anyone.</Text>
+                  ) : (
+                    blockedUserIds.map((blockedId) => (
+                      <View key={blockedId} style={styles.locationItem}>
+                        <Text style={styles.locationTitle}>Blocked account</Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={() => onUnblockUser(blockedId)}
+                          style={styles.smallDeleteButton}>
+                          <Text style={styles.smallDeleteText}>Unblock</Text>
+                        </Pressable>
+                      </View>
+                    ))
+                  )}
+          </View>
 
           <Pressable
             disabled={busy}
